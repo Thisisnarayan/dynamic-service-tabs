@@ -2,9 +2,9 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatTabChangeEvent } from '@angular/material/tabs';
 import { Subject } from 'rxjs';
-import { takeUntil, map, distinctUntilChanged } from 'rxjs/operators';
+import { takeUntil, switchMap } from 'rxjs/operators';
 
-import { TabRegistryService, TabConfig } from '../services/tab-registry.service';
+import { TabRegistryService, TabConfig, ServiceConfig } from '../services/tab-registry.service';
 import { SHARED_IMPORTS } from '../shared-imports';
 import { DynamicTabDirective } from '../directives/dynamic-tab.directive';
 
@@ -16,35 +16,56 @@ import { DynamicTabDirective } from '../directives/dynamic-tab.directive';
     <div class="landing-container">
       <h1>Dynamic Service Tabs Demo</h1>
       
-      <!-- Service Selection Controls -->
-      <div class="controls">
+      <!-- Service Selection and URL Display -->
+      <div class="controls" *ngIf="!currentServiceCode">
         <h3>Available Services:</h3>
         <mat-chip-set aria-label="Service selection">
           <mat-chip-option 
-            *ngFor="let tab of allAvailableTabs" 
-            [selected]="isServiceActive(tab.serviceCode)"
-            (click)="toggleService(tab.serviceCode)"
+            *ngFor="let service of allServices" 
+            (click)="selectService(service.serviceCode)"
           >
-            <mat-icon matChipAvatar>{{tab.icon}}</mat-icon>
-            {{tab.label}}
+            <mat-icon matChipAvatar>{{getServiceIcon(service.serviceCode)}}</mat-icon>
+            {{service.serviceName}}
           </mat-chip-option>
         </mat-chip-set>
         
+        <div class="demo-info">
+          <p><strong>URL Format:</strong> <code>serviceCode/number/taskCode</code></p>
+          <p><strong>Examples:</strong></p>
+          <ul>
+            <li><code>SERVICE_A/123/0</code> - New Payment Processing</li>
+            <li><code>SERVICE_B/456/1</code> - Edit User Management</li>
+            <li><code>SERVICE_C/789/0</code> - New Analytics Report</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Current Service Display -->
+      <div *ngIf="currentServiceCode" class="service-header">
+        <button mat-icon-button (click)="goBack()" class="back-button">
+          <mat-icon>arrow_back</mat-icon>
+        </button>
+        <h2>{{currentService?.serviceName}}</h2>
         <p class="url-info">
           <strong>Current URL:</strong> 
           <code>{{getCurrentUrl()}}</code>
         </p>
+        <p class="request-info">
+          <strong>Number:</strong> {{currentNumber}} | 
+          <strong>Task Code:</strong> {{currentTaskCode}} 
+          {{currentTaskCode === '0' ? '(New)' : '(Edit)'}}
+        </p>
       </div>
 
-      <!-- Dynamic Tab Group -->
+      <!-- Dynamic Tab Group for Service -->
       <mat-tab-group 
-        *ngIf="activeTabs.length > 0"
+        *ngIf="currentServiceTabs.length > 0"
         [selectedIndex]="selectedTabIndex" 
         (selectedTabChange)="onTabChange($event)"
         class="dynamic-tabs"
       >
         <mat-tab 
-          *ngFor="let tab of activeTabs; trackBy: trackByServiceCode" 
+          *ngFor="let tab of currentServiceTabs; let i = index; trackBy: trackByServiceCode" 
           [disabled]="tab.disabled"
         >
           <ng-template mat-tab-label>
@@ -57,18 +78,57 @@ import { DynamicTabDirective } from '../directives/dynamic-tab.directive';
               <ng-container 
                 #dynamicTabContainer 
                 [appDynamicTab]="tab.component" 
-                [tabData]="tab.data"
+                [tabData]="tab"
               >
               </ng-container>
+              
+              <!-- Tab Navigation -->
+              <div class="tab-actions">
+                <button 
+                  mat-raised-button 
+                  color="primary" 
+                  *ngIf="i < currentServiceTabs.length - 1"
+                  (click)="nextTab()"
+                  [disabled]="!canProceedToNext"
+                >
+                  Next
+                </button>
+                
+                <button 
+                  mat-raised-button 
+                  color="accent" 
+                  *ngIf="i === currentServiceTabs.length - 1 && currentTaskCode === '0'"
+                  (click)="submitRequest()"
+                  [disabled]="submitting"
+                >
+                  {{submitting ? 'Submitting...' : 'Submit'}}
+                </button>
+                
+                <button 
+                  mat-raised-button 
+                  color="accent" 
+                  *ngIf="i === currentServiceTabs.length - 1 && currentTaskCode !== '0'"
+                  (click)="performAction()"
+                  [disabled]="submitting"
+                >
+                  {{submitting ? 'Processing...' : getActionLabel()}}
+                </button>
+              </div>
             </div>
           </ng-template>
         </mat-tab>
       </mat-tab-group>
 
-      <!-- No Services Message -->
-      <div *ngIf="activeTabs.length === 0" class="no-services">
-        <mat-icon >info</mat-icon>
-        <p>No services selected. Choose services from the chips above to see dynamic tabs.</p>
+      <!-- Current Request Display -->
+      <div *ngIf="currentServiceCode" class="request-display">
+        <h3>Current Request Data:</h3>
+        <pre>{{getCurrentRequestJson()}}</pre>
+      </div>
+
+      <!-- No Service Message -->
+      <div *ngIf="!currentServiceCode" class="no-services">
+        <mat-icon>info</mat-icon>
+        <p>Select a service above to start processing.</p>
       </div>
     </div>
   `,
@@ -91,13 +151,45 @@ import { DynamicTabDirective } from '../directives/dynamic-tab.directive';
       color: #333;
     }
 
-    .url-info {
-      margin-top: 15px;
-      font-size: 14px;
-      color: #666;
+    .demo-info {
+      margin-top: 20px;
+      padding: 15px;
+      background: #e3f2fd;
+      border-radius: 4px;
+      border-left: 4px solid #2196f3;
     }
 
-    .url-info code {
+    .demo-info ul {
+      margin: 10px 0;
+      padding-left: 20px;
+    }
+
+    .service-header {
+      display: flex;
+      align-items: center;
+      margin-bottom: 20px;
+      padding: 15px;
+      background: #fff3e0;
+      border-radius: 8px;
+      gap: 15px;
+    }
+
+    .back-button {
+      flex-shrink: 0;
+    }
+
+    .service-header h2 {
+      margin: 0;
+      flex-grow: 1;
+    }
+
+    .url-info, .request-info {
+      font-size: 14px;
+      color: #666;
+      margin: 0;
+    }
+
+    .url-info code, .demo-info code {
       background: #e0e0e0;
       padding: 2px 6px;
       border-radius: 4px;
@@ -115,6 +207,33 @@ import { DynamicTabDirective } from '../directives/dynamic-tab.directive';
     .tab-content {
       padding: 20px;
       min-height: 300px;
+    }
+
+    .tab-actions {
+      margin-top: 30px;
+      padding-top: 20px;
+      border-top: 1px solid #eee;
+      text-align: right;
+    }
+
+    .request-display {
+      margin-top: 30px;
+      padding: 20px;
+      background: #f8f9fa;
+      border-radius: 8px;
+    }
+
+    .request-display h3 {
+      margin: 0 0 15px 0;
+    }
+
+    .request-display pre {
+      background: #fff;
+      padding: 15px;
+      border-radius: 4px;
+      border: 1px solid #ddd;
+      overflow-x: auto;
+      font-size: 12px;
     }
 
     .no-services {
@@ -136,10 +255,16 @@ import { DynamicTabDirective } from '../directives/dynamic-tab.directive';
   `]
 })
 export class LandingComponent implements OnInit, OnDestroy {
-  activeTabs: TabConfig[] = [];
-  allAvailableTabs: TabConfig[] = [];
+  currentServiceCode: string = '';
+  currentNumber: string = '';
+  currentTaskCode: string = '';
+  currentService?: ServiceConfig;
+  currentServiceTabs: TabConfig[] = [];
+  allServices: ServiceConfig[] = [];
   selectedTabIndex = 0;
-  private activeServices: string[] = [];
+  canProceedToNext = true;
+  submitting = false;
+  
   private destroy$ = new Subject<void>();
 
   constructor(
@@ -149,92 +274,203 @@ export class LandingComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit() {
-    this.allAvailableTabs = this.tabRegistry.getAllAvailableTabs();
+    this.allServices = this.tabRegistry.getAllServices();
     
-    // Watch for URL parameter changes
-    this.route.queryParams.pipe(
-      takeUntil(this.destroy$),
-      map(params => ({
-        services: this.parseServiceCodes(params['services']),
-        selectedTab: params['tab'] || ''
-      })),
-      distinctUntilChanged((a, b) => 
-        JSON.stringify(a) === JSON.stringify(b)
-      )
-    ).subscribe(({ services, selectedTab }) => {
-      this.activeServices = services;
-      this.loadTabsForServices(services);
-      this.updateSelectedTabFromUrl(selectedTab);
+    // Debug URL and route information
+    console.log('Current URL:', window.location.href);
+    console.log('Route snapshot params:', this.route.snapshot.paramMap);
+    console.log('Route snapshot URL:', this.route.snapshot.url);
+    
+    // Watch for URL parameter changes - format: serviceCode/number/taskCode
+    this.route.params.pipe(
+      takeUntil(this.destroy$)
+    ).subscribe(params => {
+      console.log('Route params:', params); // Debug log
+      console.log('Available param keys:', Object.keys(params)); // Debug log
+      
+      if (params['serviceCode'] && params['number'] && params['taskCode'] !== undefined) {
+        this.currentServiceCode = params['serviceCode'];
+        this.currentNumber = params['number'];
+        this.currentTaskCode = params['taskCode'];
+        console.log('Loading service tabs for:', this.currentServiceCode, this.currentNumber, this.currentTaskCode);
+        this.loadServiceTabs();
+      } else {
+        console.log('No service parameters found, showing home page');
+        console.log('serviceCode:', params['serviceCode']);
+        console.log('number:', params['number']);
+        console.log('taskCode:', params['taskCode']);
+        this.currentServiceCode = '';
+        this.currentNumber = '';
+        this.currentTaskCode = '';
+        this.currentServiceTabs = [];
+      }
+    });
+
+    // Subscribe to current request changes
+    this.tabRegistry.currentRequest$.pipe(
+      takeUntil(this.destroy$)
+    ).subscribe(request => {
+      // Handle request updates if needed
     });
   }
 
-  private parseServiceCodes(servicesParam: string): string[] {
-    return servicesParam ? servicesParam.split(',').filter(s => s.trim()) : [];
-  }
-
-  private loadTabsForServices(serviceCodes: string[]) {
-    this.activeTabs = this.tabRegistry.getTabsForServices(serviceCodes);
-  }
-
-  private updateSelectedTabFromUrl(selectedTabCode: string) {
-    if (selectedTabCode && this.activeTabs.length > 0) {
-      const index = this.activeTabs.findIndex(tab => 
-        tab.serviceCode === selectedTabCode
-      );
-      if (index !== -1) {
-        this.selectedTabIndex = index;
+  private loadServiceTabs() {
+    this.currentService = this.tabRegistry.getServiceConfig(this.currentServiceCode);
+    if (this.currentService) {
+      this.currentServiceTabs = this.tabRegistry.getTabsForService(this.currentServiceCode);
+      this.tabRegistry.initializeMainRequest(this.currentServiceCode);
+      
+      // Update main request with current number and task code
+      this.tabRegistry.updateMainRequest('number', this.currentNumber);
+      this.tabRegistry.updateMainRequest('taskCode', this.currentTaskCode);
+      
+      // Load existing data if taskCode is not 0 (edit mode)
+      if (this.currentTaskCode !== '0') {
+        this.loadExistingData();
       }
     }
   }
 
+  private loadExistingData() {
+    // Simulate loading existing data for edit mode
+    const mockData = this.getMockDataForService(this.currentServiceCode);
+    Object.keys(mockData).forEach(key => {
+      this.tabRegistry.updateMainRequest(key, mockData[key]);
+    });
+  }
+
+  private getMockDataForService(serviceCode: string): any {
+    const mockData: { [key: string]: any } = {
+      'SERVICE_A': {
+        personalInfo: { 
+          firstName: 'John', 
+          lastName: 'Doe', 
+          email: 'john.doe@example.com' 
+        },
+        paymentDetails: { 
+          amount: 1000, 
+          currency: 'USD', 
+          cardNumber: '**** **** **** 1234' 
+        }
+      },
+      'SERVICE_B': {
+        userInfo: { 
+          username: 'johndoe', 
+          role: 'admin', 
+          department: 'IT' 
+        },
+        permissions: { 
+          canRead: true, 
+          canWrite: true, 
+          canDelete: false 
+        }
+      },
+      'SERVICE_C': {
+        reportConfig: { 
+          reportType: 'monthly', 
+          format: 'PDF' 
+        },
+        filters: { 
+          dateFrom: '2024-01-01', 
+          dateTo: '2024-12-31' 
+        }
+      }
+    };
+    return mockData[serviceCode] || {};
+  }
+
+  selectService(serviceCode: string) {
+    // Navigate to service with default number and taskCode 0 (new)
+    const randomNumber = Math.floor(Math.random() * 1000) + 100;
+    this.router.navigate(['/landing', serviceCode, randomNumber, '0']);
+  }
+
+  goBack() {
+    this.router.navigate(['/landing']);
+  }
+
   onTabChange(event: MatTabChangeEvent) {
-    if (this.activeTabs[event.index]) {
-      const selectedTab = this.activeTabs[event.index];
-      this.updateUrlWithSelectedTab(selectedTab.serviceCode);
+    this.selectedTabIndex = event.index;
+  }
+
+  nextTab() {
+    if (this.selectedTabIndex < this.currentServiceTabs.length - 1) {
+      this.selectedTabIndex++;
     }
   }
 
-  private updateUrlWithSelectedTab(serviceCode: string) {
-    this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: {
-        services: this.activeServices.join(','),
-        tab: serviceCode
+  submitRequest() {
+    this.submitting = true;
+    this.tabRegistry.submitRequest(this.currentTaskCode).pipe(
+      takeUntil(this.destroy$)
+    ).subscribe({
+      next: (response) => {
+        console.log('Submit response:', response);
+        alert(`Request submitted successfully! Request ID: ${response.requestId}`);
+        this.submitting = false;
+        // Optionally navigate back or to a success page
+        this.goBack();
       },
-      queryParamsHandling: 'merge'
+      error: (error) => {
+        console.error('Submit error:', error);
+        alert('Error submitting request. Please try again.');
+        this.submitting = false;
+      }
     });
   }
 
-  toggleService(serviceCode: string) {
-    const currentServices = [...this.activeServices];
-    const index = currentServices.indexOf(serviceCode);
+  performAction() {
+    this.submitting = true;
+    // Simulate different actions based on taskCode
+    const action = this.getActionForTaskCode(this.currentTaskCode);
     
-    if (index === -1) {
-      currentServices.push(serviceCode);
-    } else {
-      currentServices.splice(index, 1);
-    }
-
-    this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: {
-        services: currentServices.length > 0 ? currentServices.join(',') : null,
-        tab: null // Reset selected tab when services change
-      },
-      queryParamsHandling: 'merge'
-    });
+    setTimeout(() => {
+      console.log(`Performed action: ${action}`);
+      alert(`${action} completed successfully!`);
+      this.submitting = false;
+      this.goBack();
+    }, 1500);
   }
 
-  isServiceActive(serviceCode: string): boolean {
-    return this.activeServices.includes(serviceCode);
+  getActionLabel(): string {
+    const actions: { [key: string]: string } = {
+      '1': 'Update & Submit',
+      '2': 'Approve',
+      '3': 'Reject',
+      '4': 'Cancel'
+    };
+    return actions[this.currentTaskCode] || 'Submit';
+  }
+
+  private getActionForTaskCode(taskCode: string): string {
+    const actions: { [key: string]: string } = {
+      '1': 'Update & Submit',
+      '2': 'Approval',
+      '3': 'Rejection', 
+      '4': 'Cancellation'
+    };
+    return actions[taskCode] || 'Action';
+  }
+
+  getServiceIcon(serviceCode: string): string {
+    const icons: { [key: string]: string } = {
+      'SERVICE_A': 'payment',
+      'SERVICE_B': 'person',
+      'SERVICE_C': 'analytics'
+    };
+    return icons[serviceCode] || 'business';
   }
 
   trackByServiceCode(index: number, tab: TabConfig): string {
-    return tab.serviceCode;
+    return tab.serviceCode + '_' + index;
   }
 
   getCurrentUrl(): string {
     return window.location.href;
+  }
+
+  getCurrentRequestJson(): string {
+    return JSON.stringify(this.tabRegistry.getCurrentRequest(), null, 2);
   }
 
   ngOnDestroy() {

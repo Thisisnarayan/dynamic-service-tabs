@@ -31,16 +31,36 @@ export class DynamicTabDirective implements OnInit, OnDestroy {
   private loadComponent() {
     if (this.appDynamicTab) {
       this.viewContainer.clear();
-
       this.componentRef = this.viewContainer.createComponent(
         this.appDynamicTab,
         { injector: this.createCustomInjector() }
       );
 
-      // Pass data to component if available
-      if (this.tabData && this.componentRef.instance) {
-        Object.assign(this.componentRef.instance, this.tabData);
+      const instance = this.componentRef.instance;
+
+      // Dynamically assign all inputs from tabData.inputs
+      if (this.tabData?.inputs) {
+        Object.assign(instance, this.tabData.inputs);
       }
+
+      // Dynamically assign all inputs from data (for backward compatibility)
+      if (this.tabData?.data) {
+        Object.assign(instance, this.tabData.data);
+      }
+
+      // Dynamically subscribe to all outputs (EventEmitter)
+      Object.keys(instance).forEach((key) => {
+        const prop = instance[key];
+        if (prop && typeof prop.subscribe === 'function') {
+          prop.subscribe((value: any) => {
+            // You can handle output here, e.g., emit to parent, log, etc.
+            // Optionally, use a callback map or pass a handler in tabData
+            if (this.tabData?.outputHandlers?.[key]) {
+              this.tabData.outputHandlers[key](value);
+            }
+          });
+        }
+      });
     }
   }
 

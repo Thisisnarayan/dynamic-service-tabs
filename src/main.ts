@@ -7,6 +7,7 @@ import { LandingComponent } from './landing/landing.component';
 
 const routes: Routes = [
   { path: '', redirectTo: '/landing', pathMatch: 'full' },
+  { path: 'landing/:serviceCode/:number/:taskCode', component: LandingComponent },
   { path: 'landing', component: LandingComponent },
   { path: '**', redirectTo: '/landing' },
 ];
